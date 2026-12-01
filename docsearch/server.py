@@ -1,13 +1,21 @@
-"""Serve the local Doc Search page and its live, repository-backed search API.
+"""Serve the Doc Search page and its live search API.
 
 Run ``python docsearch/server.py`` (inside the project venv) and open
 http://127.0.0.1:8765. Each search runs ``search.py`` in a subprocess with the
-same interpreter, which queries
-every matching repo profile/API plus web, archive and FDA sources live. The
-server listens on loopback only.
+same interpreter, which queries every matching vendor profile/API plus web,
+archive and FDA sources live.
+
+Environment (all optional):
+    HOST                 bind address; default 127.0.0.1 (use 0.0.0.0 in a container)
+    PORT                 listen port; default 8765 (``--port`` overrides)
+    DOCSEARCH_PASSWORD   when set, every request needs HTTP Basic auth with this
+                         password (any username); unset means no login
 """
 import argparse
+import base64
+import hmac
 import json
+import os
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,17 +31,42 @@ PAGE = Path(__file__).with_name("static") / "index.html"
 LIVE_WORKER = Path(__file__).with_name("search.py")
 SEARCH_SLOT = BoundedSemaphore(3)  # each search is its own subprocess
 CACHE_SECONDS = 600  # repeat clicks within 10 minutes reuse the live result
+CACHE_MAX = 500  # oldest entries are dropped beyond this many searches
+PASSWORD = os.environ.get("DOCSEARCH_PASSWORD", "")
 _cache, _cache_lock = {}, Lock()
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
+    """Threaded HTTP server that skips the reverse-DNS lookup on bind."""
+
+    daemon_threads = True
+
     def server_bind(self):
-        # The listener is loopback-only, so omit the reverse DNS lookup.
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address
 
 
 class DocSearchHandler(BaseHTTPRequestHandler):
+    """Routes: ``/`` page, ``/api/search`` (alias ``/api/live-search``), ``/healthz``."""
+
+    def authorized(self):
+        """Check HTTP Basic auth against DOCSEARCH_PASSWORD; True when no password is set."""
+        if not PASSWORD:
+            return True
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Basic "):
+            try:
+                _, _, supplied = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+            except (ValueError, UnicodeDecodeError):
+                supplied = ""
+            if hmac.compare_digest(supplied.encode(), PASSWORD.encode()):
+                return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="MedEquiDocSearch"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def respond(self, status, content_type, body):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -47,6 +80,11 @@ class DocSearchHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/healthz":  # unauthenticated liveness check for hosts
+            self.respond_json(200, {"ok": True})
+            return
+        if not self.authorized():
+            return
         if url.path == "/":
             self.respond(200, "text/html; charset=utf-8", PAGE.read_bytes())
             return
@@ -95,20 +133,26 @@ class DocSearchHandler(BaseHTTPRequestHandler):
                     "fallback": web_search_links(manufacturer, model)}
             with _cache_lock:
                 _cache[key] = (monotonic(), body)
+                while len(_cache) > CACHE_MAX:
+                    _cache.pop(next(iter(_cache)))
             self.respond_json(200, body)
         finally:
             SEARCH_SLOT.release()
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    """Parse ``--host``/``--port`` (defaults from HOST/PORT env) and serve until interrupted."""
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     args = parser.parse_args()
     for required in (LIVE_WORKER, PAGE):
         if not required.is_file():
             parser.error(f"Required file missing: {required}")
-    with LocalHTTPServer(("127.0.0.1", args.port), DocSearchHandler) as server:
-        print(f"Doc Search is ready at http://127.0.0.1:{server.server_port}", flush=True)
+    with LocalHTTPServer((args.host, args.port), DocSearchHandler) as server:
+        login = "password required" if PASSWORD else "no login"
+        print(f"Doc Search is ready at http://{args.host}:{server.server_port} ({login})", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

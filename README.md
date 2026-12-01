@@ -1,3 +1,14 @@
+---
+title: MedEquiDocSearch
+emoji: 📄
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: Live document search for medical equipment
+---
+
 # MedEquiDocSearch
 
 A live document search for medical equipment. Type a model (and optionally a manufacturer)
@@ -81,6 +92,8 @@ prioritised improvement list in **[docs/how-it-works.md](docs/how-it-works.md)**
 MedEquiDocSearch/
 ├── README.md                 this file
 ├── Makefile                  setup / run / test shortcuts
+├── Dockerfile                container image (Hugging Face Spaces or any Docker host)
+├── .github/workflows/        tests on every push; mirror to Hugging Face Space
 ├── requirements.txt          pinned Python dependencies
 ├── docsearch/                the application
 │   ├── server.py             local HTTP server (page + /api/search), cache, concurrency limit
@@ -104,21 +117,53 @@ MedEquiDocSearch/
 └── tests/                    offline pytest suite
 ```
 
+## Deploy free on Hugging Face Spaces
+
+Hugging Face Spaces runs this repo's `Dockerfile` for free (2 vCPU, 16 GB RAM, outbound internet).
+A Space sleeps after 48 hours without visitors and wakes on the next visit in about a minute.
+
+One-time setup:
+
+1. Create a free account at https://huggingface.co, then **New Space**:
+   - SDK **Docker**, template **Blank**, hardware **CPU basic (free)**.
+   - Visibility **Private** (only you, after logging in to Hugging Face) or **Public**.
+2. In the Space, open **Settings → Variables and secrets** and add a secret
+   `DOCSEARCH_PASSWORD` if the Space is public.
+3. Create a Hugging Face access token with **write** permission (Settings → Access Tokens).
+4. In this GitHub repo, open **Settings → Secrets and variables → Actions**:
+   - **Secret** `HF_TOKEN` = that token
+   - **Variable** `HF_SPACE` = `<hf-username>/<space-name>`
+5. Run **Actions → Deploy to Hugging Face Space → Run workflow**, or push to `main`.
+
+After that, every push to `main` redeploys. The site is at
+`https://<hf-username>-<space-name>.hf.space`. Open that direct URL, not the huggingface.co page:
+the password prompt does not appear inside the embedded frame.
+
+The same image runs on any Docker host:
+
+```sh
+docker build -t medequidocsearch .
+docker run -p 7860:7860 -e DOCSEARCH_PASSWORD=change-me medequidocsearch
+```
+
 ## Configuration
 
 Nothing is required. Optional environment variables:
 
-| Variable | Used for |
-|---|---|
-| `OPENFDA_API_KEY` | Higher openFDA rate limits for the FDA 510(k) stage |
+| Variable | Default | Used for |
+|---|---|---|
+| `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in the Docker image) |
+| `PORT` | `8765` | Listen port (`7860` in the Docker image) |
+| `DOCSEARCH_PASSWORD` | unset | When set, the site asks for this password (any username). Use it when the site is public. |
+| `OPENFDA_API_KEY` | unset | Higher openFDA rate limits for the FDA 510(k) stage |
 
 The bundled libraries also read database and S3 variables (`DB_*`, `S3_BUCKET`) for their original
 batch pipelines. MedEquiDocSearch never uses them.
 
 ## Limits
 
-- **Local only.** The server listens on 127.0.0.1 with no authentication. Put a reverse proxy with
-  auth in front of it before exposing it.
+- **Public deployments.** Set `DOCSEARCH_PASSWORD` (or keep the Space private). Every search makes
+  outbound requests to vendor sites and the open web, so an open URL can be abused.
 - **Large site crawls.** Tier 2 crawl profiles on big sites (Stryker, Hologic) usually stop at the
   8-second soft cutoff. Other sources still answer for those vendors.
 - **Family matches** may include sibling variants. They are labelled, and documents naming the

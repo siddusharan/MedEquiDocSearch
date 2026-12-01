@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Doc Search</title>
+  <style>
+    :root { font: 100%/1.5 system-ui, sans-serif; color: #142437; background: #f3f6fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #102c47; color: #fff; padding: 2.2rem 1.25rem; }
+    header > div, main { max-width: 52rem; margin: auto; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 2.3rem; letter-spacing: -.04em; }
+    header p { color: #d8e7f5; margin-top: .35rem; }
+    main { padding: 1.35rem 1rem 3rem; }
+    form, li { background: #fff; border: 1px solid #cfdae7; border-radius: .65rem; }
+    form { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto;
+      align-items: end; gap: .75rem; padding: 1rem; }
+    label { display: grid; gap: .25rem; font-weight: 650; }
+    input, button { font: inherit; padding: .55rem .75rem; border-radius: .35rem; }
+    #example { grid-column: 1 / -1; justify-self: start; padding: .2rem 0;
+      background: transparent; color: #07548d; text-decoration: underline; }
+    input { width: 100%; border: 1px solid #8298ac; }
+    button { background: #075b99; color: white; border: 1px solid transparent; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    a { color: #07548d; }
+    :focus-visible { outline: 3px solid #bb6500; outline-offset: 3px; }
+    #status { margin: 1.25rem 0 .6rem; color: #3b5065; }
+    #status:empty { display: none; }
+    #copy { background: #fff; color: #07548d; border-color: #8298ac; }
+    .result-head { display: flex; justify-content: space-between; gap: .6rem; align-items: center; }
+    ul { padding: 0; margin: .65rem 0 1.25rem; list-style: none; display: grid; gap: .55rem; }
+    li { padding: .7rem .85rem; overflow-wrap: anywhere; }
+    .document-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .65rem; }
+    .document-type { border: 1px solid #c1d5e6; background: #eaf3fa; color: #234660;
+      padding: .1rem .45rem; border-radius: .3rem; font-size: .875rem; font-weight: 650; }
+    .document-info { display: block; color: #3b5065; font-size: .875rem; }
+    #fallback { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+    #report { margin: 0 0 1.25rem; color: #3b5065; font-size: .875rem; }
+    #report summary { cursor: pointer; font-weight: 650; }
+    #report ol { margin: .4rem 0 0; padding-left: 1.2rem; display: block; }
+    #report li { background: none; border: 0; padding: .1rem 0; }
+    .stage-timeout, .stage-error { color: #8a3b00; }
+    [hidden] { display: none !important; }
+    @media (max-width: 35rem) { form { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header><div><h1>Doc Search</h1><p>Find manuals and other equipment documents.</p></div></header>
+  <main>
+    <form id="search">
+      <label>Model name or catalog number<input name="model" maxlength="120" placeholder="Revolution CT" required></label>
+      <label>Manufacturer (optional)<input name="manufacturer" maxlength="120" placeholder="GE"></label>
+      <button id="submit">Search</button>
+      <button id="example" type="button">Try example: GE Revolution CT</button>
+    </form>
+    <p id="status" role="status"></p>
+    <section id="results" aria-labelledby="result-title" hidden>
+      <div class="result-head"><h2 id="result-title">Documents</h2><button id="copy" type="button" hidden>Copy links</button></div>
+      <ul id="documents"></ul>
+      <details id="report" hidden><summary>Sources searched</summary><ol id="stages"></ol></details>
+      <h2>Search the web</h2>
+      <div id="fallback"></div>
+    </section>
+  </main>
+  <script>
+    const form = document.querySelector("#search");
+    const submit = document.querySelector("#submit");
+    const example = document.querySelector("#example");
+    const status = document.querySelector("#status");
+    const results = document.querySelector("#results");
+    const documents = document.querySelector("#documents");
+    const fallback = document.querySelector("#fallback");
+    const copy = document.querySelector("#copy");
+    const report = document.querySelector("#report");
+    const stages = document.querySelector("#stages");
+    let links = [];
+
+    function externalLink(url, label) {
+      const link = document.createElement("a");
+      const target = new URL(url);
+      if (!["http:", "https:"].includes(target.protocol)) throw new Error("Unsupported document URL.");
+      link.href = target.href;
+      link.textContent = label;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return link;
+    }
+
+    function describeDocument(doc, url) {
+      let filename = url.pathname.split("/").pop();
+      try { filename = decodeURIComponent(filename); } catch { /* Keep the original filename. */ }
+      const direct = /\.(pdf|docx?|xlsx?|png|jpe?g|webp|zip|dwg|rvt)$/i.test(filename);
+      if (doc.confidence !== "source library candidate" && doc.category !== "Unknown") {
+        return [doc.category, direct ? filename : "Open document page"];
+      }
+      const types = [
+        [/pre[-_ ]?installation|\bPIM\b/i, "Pre-Installation Manual"],
+        [/site[-_ ]planning|site[-_ ]preparation/i, "Site Planning Guide"],
+        [/specification[-_ ]sheet|data[-_ ]sheet|tech[-_ ]data|technical specifications/i, "Specification Sheet"],
+        [/service[-_ ]manual/i, "Service Manual"],
+        [/operator['’s]*[-_ ]manual/i, "Operator Manual"],
+        [/user[-_ ]manual/i, "User Manual"],
+        [/instructions?[-_ ]for[-_ ]use/i, "Instructions for Use"],
+        [/\.(png|jpe?g|webp)$/i, "Image"]
+      ];
+      const type = types.find(([pattern]) => pattern.test(filename + " " + doc.category))?.[1];
+      return [type || "Type unknown", direct ? filename : "Open document link"];
+    }
+
+    example.addEventListener("click", () => {
+      form.elements.model.value = "Revolution CT";
+      form.elements.manufacturer.value = "GE";
+      form.requestSubmit();
+    });
+
+    function renderDocuments(found) {
+      links = found.map(doc => doc.url);
+      documents.replaceChildren(...found.map(doc => {
+        const row = document.createElement("li");
+        const line = document.createElement("div");
+        line.className = "document-line";
+        const url = new URL(doc.url);
+        const [type, label] = describeDocument(doc, url);
+        const badge = document.createElement("span");
+        badge.className = "document-type";
+        badge.textContent = type;
+        line.append(badge, externalLink(doc.url, doc.title || label));
+        const info = document.createElement("span");
+        info.className = "document-info";
+        info.textContent = [doc.manufacturer, url.hostname,
+          (doc.confidence || "").replaceAll("_", " "), doc.source && "via " + doc.source]
+          .filter(Boolean).join(" · ");
+        row.append(line, info);
+        return row;
+      }));
+      copy.hidden = !links.length;
+    }
+
+    function renderReport(rows) {
+      stages.replaceChildren(...rows.map(row => {
+        const item = document.createElement("li");
+        item.className = "stage-" + row.status;
+        item.textContent = `${row.stage}: ${row.status === "ok" ? row.count + " found" : row.status} (${row.seconds}s)`;
+        return item;
+      }));
+      report.hidden = !rows.length;
+    }
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      submit.disabled = example.disabled = true;
+      results.hidden = true;
+      status.textContent = "Searching manufacturer profiles, APIs, sitemaps, archives and the web live (up to ~25 seconds)…";
+      try {
+        const query = new URLSearchParams(new FormData(form));
+        const response = await fetch("/api/live-search?" + query);
+        const data = await response.json();
+        fallback.replaceChildren(...(data.fallback || []).map(item => externalLink(item.url, item.label)));
+        renderDocuments(data.documents || []);
+        renderReport(data.report || []);
+        results.hidden = false;
+        if (!response.ok) throw new Error(data.error);
+        status.textContent = links.length
+          ? links.length + (links.length === 1 ? " link found online" : " links found online")
+          : "The live search returned no document links. Try the web searches below.";
+      } catch (error) {
+        status.textContent = error.message || "Search failed.";
+      } finally {
+        submit.disabled = example.disabled = false;
+      }
+    });
+
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(links.join("\n"));
+        status.textContent = links.length + (links.length === 1 ? " link copied." : " links copied.");
+      } catch {
+        status.textContent = "Clipboard access is unavailable. Open a result to copy its address.";
+      }
+    });
+  </script>
+</body>
+</html>

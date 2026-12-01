@@ -1,4 +1,4 @@
-# MedEquiDocSearch container (used by Hugging Face Spaces, works on any Docker host).
+# MedEquiDocSearch container image (runs on any Docker host).
 FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -16,7 +16,7 @@ RUN pip install -r requirements.txt \
  && python -m patchright install chromium \
  && chmod -R a+rX /ms-playwright
 
-# Hugging Face Spaces runs containers as uid 1000.
+# Run as an unprivileged user (uid 1000).
 RUN useradd -m -u 1000 user
 COPY --chown=user . .
 USER user

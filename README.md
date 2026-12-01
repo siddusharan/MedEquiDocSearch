@@ -1,14 +1,3 @@
----
-title: MedEquiDocSearch
-emoji: 📄
-colorFrom: blue
-colorTo: indigo
-sdk: docker
-app_port: 7860
-pinned: false
-short_description: Live document search for medical equipment
----
-
 # MedEquiDocSearch
 
 A live document search for medical equipment. Type a model (and optionally a manufacturer)
@@ -92,8 +81,9 @@ prioritised improvement list in **[docs/how-it-works.md](docs/how-it-works.md)**
 MedEquiDocSearch/
 ├── README.md                 this file
 ├── Makefile                  setup / run / test shortcuts
-├── Dockerfile                container image (Hugging Face Spaces or any Docker host)
-├── .github/workflows/        tests on every push; mirror to Hugging Face Space
+├── Dockerfile                container image for any Docker host
+├── .github/workflows/        tests on every push
+├── scripts/                  start_public.sh / stop_public.sh (Cloudflare quick tunnel)
 ├── requirements.txt          pinned Python dependencies
 ├── docsearch/                the application
 │   ├── server.py             local HTTP server (page + /api/search), cache, concurrency limit
@@ -117,34 +107,41 @@ MedEquiDocSearch/
 └── tests/                    offline pytest suite
 ```
 
-## Deploy free on Hugging Face Spaces
+## Put it online from your Mac (free, Cloudflare quick tunnel)
 
-Hugging Face Spaces runs this repo's `Dockerfile` for free (2 vCPU, 16 GB RAM, outbound internet).
-A Space sleeps after 48 hours without visitors and wakes on the next visit in about a minute.
+This gives the site a public `https://….trycloudflare.com` link without any hosting account. The site
+runs on your Mac, so it is only online while the Mac is on.
 
 One-time setup:
 
-1. Create a free account at https://huggingface.co, then **New Space**:
-   - SDK **Docker**, template **Blank**, hardware **CPU basic (free)**.
-   - Visibility **Private** (only you, after logging in to Hugging Face) or **Public**.
-2. In the Space, open **Settings → Variables and secrets** and add a secret
-   `DOCSEARCH_PASSWORD` if the Space is public.
-3. Create a Hugging Face access token with **write** permission (Settings → Access Tokens).
-4. In this GitHub repo, open **Settings → Secrets and variables → Actions**:
-   - **Secret** `HF_TOKEN` = that token
-   - **Variable** `HF_SPACE` = `<hf-username>/<space-name>`
-5. Run **Actions → Deploy to Hugging Face Space → Run workflow**, or push to `main`.
+1. `make setup` (see Quick start).
+2. Install `cloudflared` into `~/.local/bin`, for example by downloading
+   `cloudflared-darwin-arm64.tgz` from https://github.com/cloudflare/cloudflared/releases and extracting it there
+   (or `brew install cloudflared`, then edit the path in the script).
+3. Save a password: `echo 'choose-a-password' > ~/.medequidocsearch_password && chmod 600 ~/.medequidocsearch_password`
 
-After that, every push to `main` redeploys. The site is at
-`https://<hf-username>-<space-name>.hf.space`. Open that direct URL, not the huggingface.co page:
-the password prompt does not appear inside the embedded frame.
+Every time (after a reboot, for example):
 
-The same image runs on any Docker host:
+```sh
+scripts/start_public.sh     # prints the new public link; any username + your password
+scripts/stop_public.sh      # stops the server, tunnel and keep-awake helper
+```
+
+- The link changes on every start, so share the newest one.
+- The script keeps the Mac awake while the tunnel runs (`caffeinate`).
+- Logs: `/tmp/medequidocsearch-server.log`, `/tmp/medequidocsearch-tunnel.log`.
+- For a permanent link (e.g. `docs.example.com`), use a named Cloudflare tunnel with a free Cloudflare
+  account and a domain on Cloudflare.
+
+## Run it in Docker (any host)
 
 ```sh
 docker build -t medequidocsearch .
 docker run -p 7860:7860 -e DOCSEARCH_PASSWORD=change-me medequidocsearch
 ```
+
+The image needs about 1 GB of RAM or more for the headless browser. Free hosting tiers with 512 MB are too small.
+Google Cloud Run (free quota, card required) and an Oracle Cloud Always Free VM both work.
 
 ## Configuration
 

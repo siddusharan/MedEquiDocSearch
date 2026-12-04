@@ -42,7 +42,51 @@ python3 -m venv .venv
 | JSON API | `curl "http://127.0.0.1:8765/api/search?manufacturer=GE&model=Voluson%20S10%20T22"` |
 | One search from the command line, no server | `.venv/bin/python docsearch/search.py "Stryker" "LIFEPAK 15"` |
 | Different port | `.venv/bin/python docsearch/server.py --port 9000` |
-| Tests (offline, 12 tests) | `make test` |
+| Tests (offline, 37 tests) | `make test` |
+
+## Extract attributes from a PDF
+
+Use **Extract attributes** beside a direct HTTPS PDF in the document results to open its JSON
+draft without downloading it first. The app uses the searched model, and the expanded result
+offers **Copy JSON**, **Download JSON**, and the extraction evidence. If the source requires a sign-in
+or the document uses a different model label, open the PDF and use the manual upload form.
+
+Install Poppler and Tesseract for the local Python server (`brew install poppler tesseract` on
+macOS). The Docker image includes both. In Doc Search, drop one PDF, enter the equipment model as
+written in the manual, and click **Extract attributes**. Copy or download the RXCatalog JSON draft.
+The draft includes per-field page locators and identifies the uploaded PDF by name and SHA-256.
+In RXCatalog, choose the matching device and use **Preview** to check the interpreted values and
+PDF links. Choices such as voltage options and measurements grouped by room carry an explicit
+relation.
+**Download evidence** includes the PDF filename, page references, source wording, and any
+explicit comparison operators or tolerances captured by the rules. RXCatalog Preview can
+display strict and inclusive comparisons with the same numeric label, so check the original
+wording when the distinction matters.
+
+The endpoint accepts a raw PDF body at `POST /api/extract?model=...&file=...` with the
+`application/pdf` content type. Both query values should be URL-encoded. PDFs use local text extraction and OCR. This version uses
+evidence-based rules over a subset of the 515-field RXCatalog taxonomy supplied with the load samples, and omits unsupported
+fields and conflicting readings from the draft. The per-request PDF limit is 25 MB and 2,000 pages.
+PDFs over 300 pages (long service manuals) are read from their embedded text only: pages with little or
+no text are not OCR'd, and the result warns how many were skipped (`document.skipped_pages`).
+
+Weights listed per configuration under a bare `Weight:` label (common on datasheets) are exported to
+both **Weight** and **Configuration variants affecting weight** with an `alternative` relation.
+
+The SIGNA Pioneer 3.0T preinstallation manual has dedicated table rules for room, coolant,
+power, and installation requirements. The reviewed 165-page Revision 11 manual exports 55
+fields. Enter `SIGNA Pioneer` or `SIGNA Pioneer 3.0T` as the model. The rules retain configuration
+conditions and leave shipping dimensions out of the installed-equipment fields.
+
+To extract from several PDFs for the same model, use the CLI. It emits a draft with a source
+and locator per field and holds contradictory values for review. If the same reading occurs
+in several manuals, the first supplied PDF is used for its locator.
+
+```sh
+.venv/bin/python docsearch/pdf_extract.py planning.pdf electrical.pdf --model 'Model name' > extraction-evidence.json
+python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["draft"], ensure_ascii=False, indent=2))' \
+  < extraction-evidence.json > rxcatalog-draft.json
+```
 
 API response:
 
@@ -91,6 +135,8 @@ MedEquiDocSearch/
 │   ├── registry.py           manufacturer -> vendor profiles + OEM domains
 │   ├── archive_source.py     Internet Archive manuals source
 │   ├── sitemap_source.py     OEM sitemap crawl source
+│   ├── wordpress_source.py  OEM WordPress media API search
+│   ├── canon_source.py      Canon Medical product-page brochures
 │   ├── matching.py           shared paths, phrase matching, ranking; puts lib/ on sys.path
 │   └── static/index.html     the web page
 ├── lib/                      bundled search libraries (see lib/README.md)

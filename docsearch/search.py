@@ -408,7 +408,8 @@ def build_stages(manufacturer, model, model_match, resolution, relaxed=False):
     """List (name, callable) lookups that apply to this query.
 
     Every registered profile that matches the manufacturer becomes its own
-    stage, plus the vendor hub, GE planning page, OEM sitemap, Internet Archive,
+    stage, plus the vendor hub, GE planning page, OEM WordPress media API, OEM
+    sitemap, Internet Archive,
     open-web and FDA stages. Each callable takes no arguments and returns a list
     of document dicts; failures are handled by the runner.
 
@@ -437,9 +438,19 @@ def build_stages(manufacturer, model, model_match, resolution, relaxed=False):
     if maker in DOCUMENT_HUBS or maker == "philips":
         stages.append((f"{maker} document hub",
                        lambda: hub_documents(maker, manufacturer, model, model_match, make_session(12))))
+    from canon_source import canon_documents, is_canon
+    if is_canon(resolution.key):
+        stages.append(("Canon product pages",
+                       lambda: canon_documents(manufacturer, model_match, lambda: make_session(12))))
     if resolution.domains:
         from sitemap_source import sitemap_documents
+        from wordpress_source import wordpress_apis, wordpress_documents
         for domain in resolution.domains[:2]:
+            media_url = wordpress_apis().get(domain)
+            if media_url:
+                stages.append((f"WordPress {domain}",
+                               lambda u=media_url: wordpress_documents(
+                                   u, manufacturer, model, model_match, make_session(12))))
             stages.append((f"sitemap {domain}",
                            lambda d=domain: sitemap_documents(
                                manufacturer, model, model_match, make_session(12), domain=d)))

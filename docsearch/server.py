@@ -26,10 +26,13 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from matching import exact_phrase, web_search_links
+from pdf_extract import ExtractionError, MAX_BYTES, extract
+from remote_pdf import download_pdf, is_pdf_link
 
 PAGE = Path(__file__).with_name("static") / "index.html"
 LIVE_WORKER = Path(__file__).with_name("search.py")
 SEARCH_SLOT = BoundedSemaphore(3)  # each search is its own subprocess
+EXTRACTION_SLOT = BoundedSemaphore(1)
 CACHE_SECONDS = 600  # repeat clicks within 10 minutes reuse the live result
 CACHE_MAX = 500  # oldest entries are dropped beyond this many searches
 PASSWORD = os.environ.get("DOCSEARCH_PASSWORD", "")
@@ -47,7 +50,7 @@ class LocalHTTPServer(ThreadingHTTPServer):
 
 
 class DocSearchHandler(BaseHTTPRequestHandler):
-    """Routes: ``/`` page, ``/api/search`` (alias ``/api/live-search``), ``/healthz``."""
+    """Serve the search page, live document search and PDF attribute extraction."""
 
     def authorized(self):
         """Check HTTP Basic auth against DOCSEARCH_PASSWORD; True when no password is set."""
@@ -77,6 +80,93 @@ class DocSearchHandler(BaseHTTPRequestHandler):
 
     def respond_json(self, status, data):
         self.respond(status, "application/json; charset=utf-8", json.dumps(data).encode())
+
+    def do_POST(self):
+        # End the connection on rejected uploads without reading an untrusted body.
+        self.close_connection = True
+        if not self.authorized():
+            return
+        url = urlsplit(self.path)
+        if url.path == "/api/extract-result":
+            self.extract_result()
+            return
+        if url.path != "/api/extract":
+            self.respond_json(404, {"error": "Page not found."})
+            return
+        if self.headers.get_content_type() != "application/pdf":
+            self.respond_json(415, {"error": "Choose a PDF file."})
+            return
+        query = parse_qs(url.query)
+        model = query.get("model", [""])[0].strip()
+        filename = query.get("file", [""])[0]
+        if not model or len(model) > 120:
+            self.respond_json(400, {"error": "Enter the equipment model named in the PDF."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if not 0 < length <= MAX_BYTES:
+            self.respond_json(413, {"error": "Choose a PDF under 25 MB."})
+            return
+        if not EXTRACTION_SLOT.acquire(blocking=False):
+            self.respond_json(503, {"error": "An extraction is running. Try again shortly."})
+            return
+        try:
+            self.connection.settimeout(30)
+            payload = self.rfile.read(length)
+            if len(payload) != length:
+                raise ExtractionError("The PDF upload was interrupted.")
+            result = extract(payload, model, filename)
+        except TimeoutError:
+            self.respond_json(408, {"error": "The PDF upload timed out."})
+        except ExtractionError as exc:
+            self.respond_json(422, {"error": str(exc)})
+        else:
+            self.respond_json(200, result)
+        finally:
+            EXTRACTION_SLOT.release()
+
+    def extract_result(self):
+        if self.headers.get_content_type() != "application/json":
+            self.respond_json(415, {"error": "Choose a PDF from the search results."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 8192:
+                raise ValueError
+            self.connection.settimeout(15)
+            request = json.loads(self.rfile.read(length))
+            model, manufacturer, link = (request.get(key, "") for key in ("model", "manufacturer", "url"))
+            if not all(isinstance(value, str) for value in (model, manufacturer, link)):
+                raise ValueError
+            model, manufacturer = model.strip(), manufacturer.strip()
+            if not model or max(len(model), len(manufacturer)) > 120:
+                raise ValueError
+        except TimeoutError:
+            self.respond_json(408, {"error": "The request timed out. Try again."})
+            return
+        except (ValueError, AttributeError):
+            self.respond_json(400, {"error": "Choose a PDF from the search results."})
+            return
+        with _cache_lock:
+            hit = _cache.get((manufacturer.casefold(), model.casefold()))
+        if not (hit and monotonic() - hit[0] < CACHE_SECONDS and is_pdf_link(link)
+                and any(row["url"] == link for row in hit[1]["documents"])):
+            self.respond_json(404, {"error": "Search again to refresh this PDF result."})
+            return
+        if not EXTRACTION_SLOT.acquire(blocking=False):
+            self.respond_json(503, {"error": "An extraction is running. Try again shortly."})
+            return
+        try:
+            filename, payload = download_pdf(link)
+            result = extract(payload, model, filename)
+        except ExtractionError as exc:
+            self.respond_json(422, {"error": str(exc)})
+        else:
+            self.respond_json(200, result)
+        finally:
+            EXTRACTION_SLOT.release()
 
     def do_GET(self):
         url = urlsplit(self.path)
@@ -129,7 +219,8 @@ class DocSearchHandler(BaseHTTPRequestHandler):
             self.log_error("Live document search failed: %s", exc)
             self.respond_json(502, {"error": "Live search is currently unavailable.", "fallback": web_search_links(manufacturer, model)})
         else:
-            body = {"documents": payload.get("documents", []), "report": payload.get("report", []),
+            docs = [dict(doc, can_extract=is_pdf_link(doc["url"])) for doc in payload.get("documents", [])]
+            body = {"documents": docs, "report": payload.get("report", []),
                     "fallback": web_search_links(manufacturer, model)}
             with _cache_lock:
                 _cache[key] = (monotonic(), body)

@@ -1,6 +1,6 @@
 # Doc Search: how the live search works, and how to make it better
 
-_Status as of 2026-12-02. Code: `docsearch/server.py`, `docsearch/search.py`,
+_Status as of 2026-12-01. Code: `docsearch/server.py`, `docsearch/search.py`,
 `docsearch/registry.py`, `docsearch/static/index.html`._
 
 Doc Search is a local web page (http://127.0.0.1:8765) where you type a **model** (and optionally a
@@ -31,12 +31,10 @@ flowchart LR
     ST --> A2[Vendor document hubs<br/>Philips, Stryker, Hologic, Fresenius]
     ST --> A3[GE site-planning page]
     ST --> A4[OEM sitemap crawl]
-    ST --> A8[OEM WordPress media API]
-    ST --> A9[Canon product pages]
     ST --> A5[Internet Archive manuals]
     ST --> A6[Open web<br/>DuckDuckGo Lite filetype:pdf]
     ST --> A7[FDA 510k records]
-    A1 & A2 & A3 & A4 & A5 & A6 & A7 & A8 & A9 --> M[Merge, validate,<br/>drop dead links, rank]
+    A1 & A2 & A3 & A4 & A5 & A6 & A7 --> M[Merge, validate,<br/>drop dead links, rank]
     M -->|JSON documents + report| S --> U
 ```
 
@@ -110,8 +108,6 @@ Examples (real output):
 | **Profile `<name>`** | Calls the repo's vendor profile. Tier 1 = vendor JSON search API (`search_term` + `match_result`). Tier 2 = crawls the vendor site once and matches locally. | A profile matched the manufacturer | 0.3–3 s (API); crawl profiles can run past 8 s |
 | **Vendor document hub** | Parses public document index pages | Philips, Stryker, Hologic, Fresenius | 0.2–2 s |
 | **GE planning pages** | GE site-planning table (pre-installation, planning drawings) | GE or a `SIGNA…` model | ~1 s |
-| **WordPress `<domain>`** | Searches the OEM's public WordPress media API for files naming the model | OEM domain is in `data/wordpress_apis.csv` | 0.4–3 s |
-| **Canon product pages** | Follows Canon Medical product pages to brochure downloads | Canon / Toshiba Medical | ~1 s |
 | **Sitemap `<domain>`** | Reads the OEM sitemap, opens model-named pages, extracts document links | OEM domain known | ~1 s |
 | **Internet Archive** | `archive.org` manuals collections by model (+ maker) | Always (first pass) | ~0.5 s |
 | **Open web (DuckDuckGo)** | Repo's DDG-Lite `filetype:pdf` search in a headless scrapling browser | Always (first pass) | ~2.5 s |
@@ -208,7 +204,7 @@ and the two empty ones are expected (no public document / fake model).
 - API: `curl "http://127.0.0.1:8765/api/search?manufacturer=GE&model=Voluson%20S10%20T22"`
 - Worker only, no server:
   `.venv/bin/python docsearch/search.py "Stryker" "LIFEPAK 15"`
-- Tests: `make test` (14 offline tests)
+- Tests: `make test` (12 offline tests)
 
 ---
 

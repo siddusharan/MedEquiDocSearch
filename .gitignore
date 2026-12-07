@@ -12,6 +12,3 @@ venv/
 # OS / logs
 .DS_Store
 *.log
-
-# Scan progress (rebuilt by scripts/scan_wordpress_apis.py)
-data/.wordpress_scan_checked.txt

@@ -9,10 +9,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# PDF tools plus the browser dependencies used by live search.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng \
- && rm -rf /var/lib/apt/lists/*
+# Python packages + headless Chromium (Playwright for scrapling, Patchright for its stealth session).
 COPY requirements.txt .
 RUN pip install -r requirements.txt \
  && python -m playwright install --with-deps chromium \

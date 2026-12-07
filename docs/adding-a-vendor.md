@@ -1,6 +1,6 @@
 # Adding a vendor, hub or alias
 
-There are five ways to improve coverage for a manufacturer. They are listed from smallest to largest change.
+There are four ways to improve coverage for a manufacturer. They are listed from smallest to largest change.
 
 ## 1. Add an alias (users type a name the registry does not know)
 
@@ -65,22 +65,6 @@ Rules the existing profiles follow:
 - Prefer permanent reference URLs over short-lived signed download links (see
   `ge_healthcare.py`'s `build_reference_url`).
 - Keep each request bounded. Doc Search passes a session with a per-request deadline.
-
-## 5. Pick up WordPress document APIs (automatic)
-
-Many manufacturer sites run on WordPress, whose public media API can be searched without a key.
-After adding domains to `data/oem_websites.csv`, run:
-
-```sh
-.venv/bin/python scripts/scan_wordpress_apis.py            # new domains only
-.venv/bin/python scripts/scan_wordpress_apis.py --rescan   # check every site again
-```
-
-Hits go to `data/wordpress_apis.csv`, and `docsearch/wordpress_source.py` searches them
-automatically. The 2026-12-02 scan checked 8,676 domains and found 2,600.
-
-Vendor-specific sources that fit none of these shapes get their own module, such as
-`docsearch/canon_source.py` (Canon product pages and their brochures).
 
 ## Test it
 

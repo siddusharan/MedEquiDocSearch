@@ -42,22 +42,8 @@
     #report ol { margin: .4rem 0 0; padding-left: 1.2rem; display: block; }
     #report li { background: none; border: 0; padding: .1rem 0; }
     .stage-timeout, .stage-error { color: #8a3b00; }
-    #pdf-panel { margin-top: 2rem; }
-    #pdf-panel h2 { margin-bottom: .5rem; }
-    #extract-form { grid-template-columns: minmax(0,1fr) auto; }
-    .drop-zone { grid-column: 1 / -1; padding: .9rem; background: #f3f6fa;
-      border: 1px dashed #8298ac; border-radius: .35rem; }
-    .drop-zone[data-drag] { background: #dbeefb; border-color: #075b99; }
-    .drop-zone input { background: #fff; }
-    .extraction-status { margin: .8rem 0; }
-    .extraction-output textarea { display: block; width: 100%; min-height: 13rem; margin: .65rem 0;
-      padding: .7rem; border: 1px solid #8298ac; border-radius: .35rem; font: .875rem monospace; }
-    .extraction-output summary { cursor: pointer; margin-top: .7rem; }
-    .document-extract { margin-left: auto; padding: .3rem .65rem; font-size: .875rem; }
-    .document-extraction { margin-top: .7rem; padding: .2rem .75rem .75rem;
-      background: #f3f6fa; border: 1px solid #cfdae7; border-radius: .45rem; }
     [hidden] { display: none !important; }
-    @media (max-width: 35rem) { form, #extract-form { grid-template-columns: 1fr; } }
+    @media (max-width: 35rem) { form { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -76,24 +62,6 @@
       <details id="report" hidden><summary>Sources searched</summary><ol id="stages"></ol></details>
       <h2>Search the web</h2>
       <div id="fallback"></div>
-    </section>
-    <section id="pdf-panel" aria-labelledby="extract-heading">
-      <h2 id="extract-heading">Extract attributes from a PDF</h2>
-      <form id="extract-form">
-        <div class="drop-zone" id="drop-zone">
-          <label>Drop a PDF here or choose a file<input id="pdf-file" type="file" accept=".pdf,application/pdf"></label>
-        </div>
-        <label>Equipment model as written in the PDF<input name="equipment" maxlength="120" placeholder="MAGNETOM Aera 1.5T" required></label>
-        <button id="extract-submit">Extract attributes</button>
-      </form>
-      <p id="extract-status" class="extraction-status" role="status"></p>
-      <section id="extract-output" class="extraction-output" aria-label="Extraction results" hidden>
-        <label>RXCatalog JSON draft<textarea id="extract-json" data-draft readonly spellcheck="false"></textarea></label>
-        <button id="extract-copy" data-copy type="button">Copy JSON</button>
-        <button id="extract-download" data-download type="button">Download JSON</button>
-        <button id="extract-download-evidence" data-evidence-download type="button">Download evidence</button>
-        <details><summary>Page references and review notes</summary><ul id="extract-evidence" data-evidence></ul></details>
-      </section>
     </section>
   </main>
   <script>
@@ -147,9 +115,9 @@
       form.requestSubmit();
     });
 
-    function renderDocuments(found, search) {
+    function renderDocuments(found) {
       links = found.map(doc => doc.url);
-      documents.replaceChildren(...found.map((doc, index) => {
+      documents.replaceChildren(...found.map(doc => {
         const row = document.createElement("li");
         const line = document.createElement("div");
         line.className = "document-line";
@@ -165,69 +133,9 @@
           (doc.confidence || "").replaceAll("_", " "), doc.source && "via " + doc.source]
           .filter(Boolean).join(" · ");
         row.append(line, info);
-        if (doc.can_extract) addDocumentExtraction(row, line, doc, search, index);
         return row;
       }));
       copy.hidden = !links.length;
-    }
-
-    function addDocumentExtraction(row, line, doc, search, index) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "document-extract";
-      button.textContent = "Extract attributes";
-      const panel = document.createElement("section");
-      panel.id = `document-extraction-${index}`;
-      panel.className = "document-extraction";
-      panel.setAttribute("aria-label", `Extract attributes from ${doc.title || "PDF"}`);
-      panel.hidden = true;
-      button.setAttribute("aria-expanded", "false");
-      button.setAttribute("aria-controls", panel.id);
-
-      const message = document.createElement("p");
-      message.className = "extraction-status";
-      message.setAttribute("role", "status");
-      const output = extractOutput.cloneNode(true);
-      output.removeAttribute("id");
-      output.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
-      output.hidden = true;
-      const fallbackLink = document.createElement("a");
-      fallbackLink.href = "#pdf-panel";
-      fallbackLink.textContent = "Upload the PDF";
-      fallbackLink.hidden = true;
-      const view = bindExtractionOutput(output, message);
-      panel.append(message, output, fallbackLink);
-      row.append(panel);
-      line.append(button);
-
-      let ready = false;
-      button.addEventListener("click", async () => {
-        panel.hidden = ready && !panel.hidden;
-        button.setAttribute("aria-expanded", String(!panel.hidden));
-        if (panel.hidden || ready) return;
-        button.disabled = true;
-        fallbackLink.hidden = true;
-        message.textContent = "Downloading the PDF and reading its attributes…";
-        try {
-          const response = await fetch("/api/extract-result", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...search, url: doc.url })
-          });
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error);
-          view.show(data);
-          fallbackLink.hidden = data.coverage.mapped > 0;
-          ready = true;
-        } catch (error) {
-          message.textContent = error.message || "Extraction could not finish.";
-          fallbackLink.hidden = false;
-          button.textContent = "Try extraction again";
-        } finally {
-          button.disabled = false;
-          if (ready) button.textContent = "Extract attributes";
-        }
-      });
     }
 
     function renderReport(rows) {
@@ -250,7 +158,7 @@
         const response = await fetch("/api/live-search?" + query);
         const data = await response.json();
         fallback.replaceChildren(...(data.fallback || []).map(item => externalLink(item.url, item.label)));
-        renderDocuments(data.documents || [], Object.fromEntries(query));
+        renderDocuments(data.documents || []);
         renderReport(data.report || []);
         results.hidden = false;
         if (!response.ok) throw new Error(data.error);
@@ -272,124 +180,6 @@
         status.textContent = "Clipboard access is unavailable. Open a result to copy its address.";
       }
     });
-
-    const extractForm = document.querySelector("#extract-form");
-    const dropZone = document.querySelector("#drop-zone");
-    const pdfInput = document.querySelector("#pdf-file");
-    const extractSubmit = document.querySelector("#extract-submit");
-    const extractStatus = document.querySelector("#extract-status");
-    const extractOutput = document.querySelector("#extract-output");
-    const uploadView = bindExtractionOutput(extractOutput, extractStatus);
-
-    function bindExtractionOutput(output, status) {
-      const draft = output.querySelector("[data-draft]");
-      const copy = output.querySelector("[data-copy]");
-      const download = output.querySelector("[data-download]");
-      const downloadEvidence = output.querySelector("[data-evidence-download]");
-      const evidenceList = output.querySelector("[data-evidence]");
-      let evidenceJson = "";
-      copy.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(draft.value);
-          status.textContent = "JSON copied.";
-        } catch {
-          draft.select();
-          status.textContent = "JSON selected. Use your keyboard to copy it.";
-        }
-      });
-      download.addEventListener("click", () => downloadJson(draft.value, "rxcatalog-attributes.json"));
-      downloadEvidence.addEventListener("click", () => downloadJson(evidenceJson, "rxcatalog-evidence.json"));
-      return {
-        show(data) {
-          draft.value = JSON.stringify(data.draft, null, 2);
-          const { evidence, conflicts, warnings, document: pdf } = data;
-          evidenceJson = JSON.stringify({ document: pdf, evidence, conflicts, warnings }, null, 2);
-          const lines = [
-            ...warnings,
-            ...evidence.map(row => {
-              const column = row.model_column
-                ? ` · Model column: ${row.model_column.header} · Cell: ${row.model_column.cell}`
-                : "";
-              return `PDF page ${row.page} · ${row.path.join(" › ")} · ${row.value}${column} · ${row.evidence}`;
-            }),
-            ...conflicts.map(row => `Omitted conflict · PDF page ${row.page} · ${row.path.at(-1)} · ${row.evidence}`)
-          ];
-          evidenceList.replaceChildren(...lines.map(text => {
-            const item = document.createElement("li");
-            item.textContent = text;
-            return item;
-          }));
-          copy.hidden = download.hidden = data.coverage.mapped === 0;
-          const skipped = pdf.skipped_pages ? ` · ${pdf.skipped_pages} pages not OCR'd (long PDF)` : "";
-          status.textContent = `${data.coverage.mapped} fields mapped · ${pdf.ocr_pages} OCR pages${skipped}. Review the values and page references before importing.`;
-          output.hidden = false;
-        }
-      };
-    }
-
-    function fileChanged() {
-      extractOutput.hidden = true;
-      extractStatus.textContent = "";
-    }
-
-    pdfInput.addEventListener("change", fileChanged);
-    extractForm.elements.equipment.addEventListener("input", fileChanged);
-    dropZone.addEventListener("dragover", event => {
-      event.preventDefault();
-      if (!extractSubmit.disabled) dropZone.dataset.drag = "";
-    });
-    dropZone.addEventListener("dragleave", () => { delete dropZone.dataset.drag; });
-    dropZone.addEventListener("drop", event => {
-      event.preventDefault();
-      delete dropZone.dataset.drag;
-      if (extractSubmit.disabled || !event.dataTransfer.files.length) return;
-      if (event.dataTransfer.files.length !== 1) {
-        extractStatus.textContent = "Choose one PDF at a time.";
-        return;
-      }
-      pdfInput.files = event.dataTransfer.files;
-      fileChanged();
-    });
-
-    extractForm.addEventListener("submit", async event => {
-      event.preventDefault();
-      const file = pdfInput.files[0];
-      const model = extractForm.elements.equipment.value.trim();
-      extractOutput.hidden = true;
-      if (!file || !/\.pdf$/i.test(file.name) || file.size > 25 * 1024 * 1024) {
-        extractStatus.textContent = "Choose a PDF under 25 MB.";
-        return;
-      }
-      if (!model) {
-        extractStatus.textContent = "Enter the equipment model named in the PDF.";
-        return;
-      }
-      extractSubmit.disabled = pdfInput.disabled = extractForm.elements.equipment.disabled = true;
-      extractStatus.textContent = "Reading the PDF and using OCR where needed. Long scanned documents can take a few minutes.";
-      try {
-        const query = new URLSearchParams({ model, file: file.name });
-        const response = await fetch("/api/extract?" + query, {
-          method: "POST", headers: { "Content-Type": "application/pdf" }, body: file
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error);
-        uploadView.show(data);
-      } catch (error) {
-        extractStatus.textContent = error.message || "Extraction could not finish.";
-      } finally {
-        extractSubmit.disabled = pdfInput.disabled = extractForm.elements.equipment.disabled = false;
-      }
-    });
-
-    function downloadJson(text, filename) {
-      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-
   </script>
 </body>
 </html>
